@@ -1,0 +1,12 @@
+; UART TX, 8N1, LSB first. 8 engine cycles per bit.
+; Pins: TX = OUT/SET/side-set pin (PINCTRL OUT_BASE = SIDE_BASE = TX, OUT_COUNT = 1).
+; One TX FIFO entry per byte (low 8 bits used). SHIFTCTRL: OUT_SHIFT_RIGHT = 1, no autopull.
+.program uart_tx
+.side_set 1 opt
+.wrap_target
+    pull             side 1 [7]   ; stop bit / idle high; stall here until data arrives
+    set x, 7         side 0 [7]   ; start bit low for 8 cycles, preload bit counter
+bitloop:
+    out pins, 1                   ; one data bit
+    jmp x--, bitloop       [6]    ; 1 + 1 + 6 = 8 cycles per bit
+.wrap

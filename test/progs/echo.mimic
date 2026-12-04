@@ -1,0 +1,7 @@
+; Echo: every TX FIFO word comes back in the RX FIFO (host-link streaming test of the Mimic chip).
+.program echo
+.wrap_target
+    pull                  ; block until a TX word arrives
+    mov isr, osr
+    push                  ; block while the RX FIFO is full
+.wrap

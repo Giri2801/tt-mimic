@@ -1,0 +1,74 @@
+; I2C master, byte-level commands from the TX FIFO. Open drain by toggling OE:
+; PIN_OUT stays 0 for SCL and SDA, OE = 1 pulls the line low, OE = 0 releases it.
+; Pins: SCL = 4 (side-set on pindirs), SDA = 5 (OUT/SET/IN window, pindirs only).
+; PINCTRL: OUT_BASE 5 x1, SET_BASE 5 x1, IN_BASE 5, SIDE_BASE 4 (count 1, opt, pindirs).
+; SHIFTCTRL: shift left both ways, no autopull/autopush.
+;
+; TX entry (MSB first): [63] START  [62] STOP  [61] READ
+;   write: [60:53] byte to send      read: [60] NACK (1 = NACK the byte, i.e. last byte)
+; RX entry: write -> ACK bit in [0] (0 = ACK, 1 = NACK); read -> byte in [7:0].
+;
+; Timing, in engine cycles. Every high phase is at least 7 cycles *after SCL is seen high*
+; (wait 1 pin 4), so it holds even when a stretching slave is the one that releases SCL.
+;   SCL low 9, high 8 when we release SCL (17-cycle bit), tSU;DAT 5, tHD;DAT 4
+;   tSU;STA >= 8, tHD;STA 8, tSU;STO >= 8, tBUF >= 10
+; SDA and SCL never change in the same cycle (a simultaneous SDA rise could read as a STOP).
+; This meets UM10204 at CLKDIV 31 (Standard, 92 kHz), CLKDIV 7 (Fast, 368 kHz) and
+; CLKDIV 2 (Fast-mode Plus, 980 kHz) with a 50 MHz system clock.
+.program i2c_master
+.side_set 1 opt pindirs
+.wrap_target
+next:
+    pull
+    out x, 1                             ; START?
+    jmp !x, nostart
+    set pindirs, 0         side 1 [9]    ; SCL low, release SDA (covers repeated START)
+    nop                    side 0        ; release SCL
+    wait 1 pin 4                  [7]    ; SCL high (stretching honoured), tSU;STA
+    set pindirs, 1                [7]    ; SDA low while SCL high = START, tHD;STA
+    nop                    side 1 [9]    ; SCL low
+nostart:
+    out z, 1                             ; z = STOP flag
+    out x, 1                             ; READ?
+    jmp !x, wrbyte
+
+rdbyte:
+    set pindirs, 0         side 1        ; release SDA for the slave
+    set y, 7
+rdbit:
+    nop                    side 1 [8]    ; SCL low 9 (slave drives SDA)
+    nop                    side 0        ; release SCL
+    wait 1 pin 4                  [1]
+    in pins, 1                    [3]    ; sample mid-high
+    jmp y--, rdbit                       ; high >= 7
+    out x, 1               side 1 [3]    ; SCL low, x = NACK flag
+    mov pindirs, !x               [4]    ; ACK drives SDA low, NACK releases it
+    nop                    side 0        ; release SCL
+    wait 1 pin 4                  [6]    ; high >= 7 after seen
+    push                   side 1        ; byte -> RX, SCL low
+    set pindirs, 0                       ; release our ACK right after SCL falls
+    jmp stop_check
+
+wrbyte:
+    set y, 7
+wrbit:
+    out x, 1               side 1 [3]    ; SCL low, x = next bit
+    mov pindirs, !x               [4]    ; SDA <- bit, 5 cycles before SCL rises
+    nop                    side 0        ; release SCL
+    wait 1 pin 4                  [5]
+    jmp y--, wrbit                       ; high >= 7 after seen
+    nop                    side 1        ; SCL low first ...
+    set pindirs, 0                [7]    ; ... then release SDA for the ACK (never both at once)
+    nop                    side 0
+    wait 1 pin 4                  [1]
+    in pins, 1                    [4]    ; sample ACK mid-high
+    push                   side 1        ; ACK bit -> RX, SCL low (high >= 7 after seen)
+
+stop_check:
+    mov x, z
+    jmp !x, next
+    set pindirs, 1         side 1 [9]    ; SDA low while SCL low
+    nop                    side 0        ; release SCL
+    wait 1 pin 4                  [7]    ; tSU;STO
+    set pindirs, 0                [9]    ; SDA rises while SCL high = STOP, then tBUF
+.wrap

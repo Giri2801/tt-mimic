@@ -1,0 +1,22 @@
+; SPI master, mode 0 (CPOL=0, CPHA=0), MSB first, program-controlled CS.
+; Pins: SCK = 0 (side-set), MOSI = 1 (OUT), MISO = 2 (IN), CS = 3 (SET, active low).
+; PINCTRL: OUT_BASE 1 x1, SET_BASE 3 x1, IN_BASE 2, SIDE_BASE 0.
+; SHIFTCTRL: shift left both ways, AUTOPULL and AUTOPUSH at 8 bits.
+; TX FIFO: one header entry (low 32 bits = number of bits - 1), then one entry per byte
+; with the byte in [63:56]. RX FIFO: one entry per byte, byte in [7:0].
+; SCK = engine clock / 8. Sampling on the rising edge, 4 cycles after the falling edge,
+; leaves room for the 2-cycle input synchroniser plus the slave's output delay.
+.program spi_master
+.side_set 1 opt
+.wrap_target
+    pull                   side 0        ; header
+    mov x, osr                           ; bit count - 1
+    out null, 64                         ; empty the OSR so the next OUT autopulls data
+    set pins, 0                          ; CS low
+bitloop:
+    out pins, 1            side 0 [3]    ; MOSI <- bit, SCK low
+    in pins, 1             side 1 [2]    ; SCK high, sample MISO
+    jmp x--, bitloop                     ; (SCK stays high: 4 cycles high in total)
+    nop                    side 0 [3]    ; SCK low first ...
+    set pins, 1                   [3]    ; ... then CS high, so the slave never sees both at once
+.wrap
