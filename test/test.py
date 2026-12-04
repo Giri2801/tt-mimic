@@ -44,7 +44,9 @@ async def test_reset_and_registers(dut):
     assert await spi.status() == 0x00, "STATUS after reset"
     ident = await m.rd("ID")
     assert ident & ~(0xFF << 48) == MIMIC_ID, f"ID {ident:#x}"
-    assert (ident >> 48) & 0xFF == (4 if two else 0), f"FEATURES {(ident >> 48) & 0xFF:#x}"
+    # FEATURES: bit 2 = two-engine build; bit 0 = CRC unit (build option TT_CRC, either value accepted); PIN_HOST (bit 1) is off
+    assert (ident >> 48) & 0xFE == (4 if two else 0), f"FEATURES {(ident >> 48) & 0xFF:#x}"
+    dut._log.info(f"CRC unit: {'yes' if (ident >> 48) & 1 else 'no'}")
     exp = dict(CTRL=0, MODE=0, CLKDIV=0, PINCTRL=0, EXECCTRL=0x07FF_0000, SHIFTCTRL=3, IRQ_EN=0, IRQ_THRESH=0x100, FLAGS=0, ERR=0)
     for r, e in exp.items():
         assert await m.rd(r) == e, f"{r} after reset"
