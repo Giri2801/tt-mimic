@@ -26,20 +26,20 @@ project:
 pinout:
   # Inputs
   ui[0]: "host SPI SCK"
-  ui[1]: "host SPI MOSI"
+  ui[1]: "host SPI MOSI (link D0 in)"
   ui[2]: "host SPI CS_n"
-  ui[3]: "pad 8 in (engine 1 pin 0, 2-engine build)"
-  ui[4]: "pad 9 in (engine 1 pin 1, 2-engine build)"
-  ui[5]: "pad 10 in (engine 1 pin 2, 2-engine build)"
+  ui[3]: "link D1 in (4-bit mode) / pad 8 in (engine 1 pin 0, 2E)"
+  ui[4]: "link D2 in (4-bit mode) / pad 9 in (engine 1 pin 1, 2E)"
+  ui[5]: "link D3 in (4-bit mode) / pad 10 in (engine 1 pin 2, 2E)"
   ui[6]: "pad 11 in (engine 1 pin 3, 2-engine build)"
   ui[7]: "pad 12 in (engine 1 pin 4, 2-engine build)"
 
   # Outputs
-  uo[0]: "host SPI MISO"
+  uo[0]: "host SPI MISO (link D0 out)"
   uo[1]: "host IRQ"
-  uo[2]: "pad 8 out (engine 1 pin 0, 2-engine build)"
-  uo[3]: "pad 9 out (engine 1 pin 1, 2-engine build)"
-  uo[4]: "pad 10 out (engine 1 pin 2, 2-engine build)"
+  uo[2]: "link D1 out (4-bit mode) / pad 8 out (engine 1 pin 0, 2E)"
+  uo[3]: "link D2 out (4-bit mode) / pad 9 out (engine 1 pin 1, 2E)"
+  uo[4]: "link D3 out (4-bit mode) / pad 10 out (engine 1 pin 2, 2E)"
   uo[5]: "pad 11 out (engine 1 pin 3, 2-engine build)"
   uo[6]: "pad 12 out (engine 1 pin 4, 2-engine build)"
   uo[7]: "pad 13 out (engine 1 pin 5, 2-engine build)"

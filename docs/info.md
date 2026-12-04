@@ -39,6 +39,11 @@ Every transfer is one CS_n-low frame:
 | read: one dummy byte, then 8 bytes per word | ignored | data, little endian |
 
 W = 1 writes, INC = 1 steps the address by 8 per word (program loads), INC = 0 keeps it (FIFO streaming).
+
+The link can switch to 4 data bits per SCK edge (about 6 MB/s each way at clk / 4): write 1 to LINK (offset 0x3F8); from the next frame on,
+D0..D3 in are ui[1], ui[3], ui[4], ui[5] and D0..D3 out are uo[0], uo[2], uo[3], uo[4], high nibble of each byte first. Byte 0 of a frame
+reads 0x00 on the 1-bit link and 0xF0 on the 4-bit link; a CS_n pulse without SCK edges always returns to the 1-bit link.
+
 STATUS = {IRQ, ERR, e1 RX_AVAIL, e1 TX_FULL, e1 EN, e0 RX_AVAIL, e0 TX_FULL, e0 EN}; ERR reports an unmapped offset or an
 aborted frame. A 2-byte frame is a status poll.
 
