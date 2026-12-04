@@ -36,6 +36,15 @@
 
   "//": "Configuration docs: https://librelane.readthedocs.io/en/latest/reference/configuration.html",
 
+  "//": "Mimic: routability (docs/tt_chip.md 10.2). A TT project routes signals on Metal2..Metal4 only (one horizontal layer). With the",
+  "//": "default synthesis (DELAY 4: delay-driven buffering) the single-engine build failed detailed routing (GRT overflow 24 924);",
+  "//": "AREA 2 halves the routing demand (GRT overflow 131) with ample slack at 20 ns. GRT derates 20 / 20 / 10 % on Metal2 / 3 / 4",
+  "//": "instead of 30 % (the TT IHP protocol-emulator flow of TeslaCoilerOW uses the same). OPENROAD_THREADS is set because",
+  "//": "LibreLane passes '-threads None' (one thread) when it is unset; 4 = the vCPUs of the GitHub runner.",
+  "SYNTH_STRATEGY": "AREA 2",
+  "GRT_LAYER_ADJUSTMENTS": [0, 0.2, 0.2, 0.1, 0],
+  "OPENROAD_THREADS": 4,
+
   "//": "================= Mimic: IHP SRAM program memory (docs/tt_chip.md sections 5 and 10) =================",
   "//": "Instance keys are flattened paths: tt_um_mimic's instance 'mimic', then the bsc instance name. lib keys name the corner.",
   "MACROS": {
@@ -43,14 +52,14 @@
       "instances": {
         "mimic.core_pm_m_bankE_0": {
           "location": [
-            415.68,
+            11.04,
             3.87
           ],
           "orientation": "FS"
         },
         "mimic.core_pm_m_bankO_0": {
           "location": [
-            955.2,
+            550.56,
             3.87
           ],
           "orientation": "FS"
@@ -104,7 +113,8 @@
   "//": "the precheck's KLayout deck checks the real GDS.",
   "MAGIC_EXT_ABSTRACT_CELLS": ["RM_IHPSG13_.*"],
   "ERROR_ON_MAGIC_DRC": false,
-  "FP_MACRO_HORIZONTAL_HALO": 20,
+  "//": "Macro halo: covers the gaps between neighbouring macros (they block every signal layer: a cell between two macros makes nets cross one).",
+  "FP_MACRO_HORIZONTAL_HALO": 62,
   "FP_MACRO_VERTICAL_HALO": 20,
   "//": "======================= end Mimic SRAM block =======================",
 
