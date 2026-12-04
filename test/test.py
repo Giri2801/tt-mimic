@@ -265,3 +265,27 @@ async def test_engine1_split_pads(dut):
     b.set_ui(0x08, 0)
     await ClockCycles(dut.clk, 4)
     assert (await m1.rd("PIN_IN")) & 1 == 0
+
+
+@cocotb.test()
+async def test_irq(dut):
+    """IRQ pin (uo[1]) and STATUS[7]: TX-level and PROG sources of each engine, enable / disable, flag clear."""
+    b, spi, two = await bring_up(dut)
+    engines = [Mimic(spi, 0)] + ([Mimic(spi, 1)] if two else [])
+    assert b.uo(1) == 0, "IRQ low after reset"
+    for m in engines:
+        await m.wr("IRQ_EN", 1)                            # TX level <= TX_THRESH (0): the empty TX FIFO raises it
+        await ClockCycles(dut.clk, 4)
+        assert b.uo(1) == 1, f"engine {m.e}: TX-level IRQ"
+        assert await spi.status() & 0x80, "STATUS[7] follows the IRQ pin"
+        await m.wr("IRQ_EN", 0)
+        await ClockCycles(dut.clk, 4)
+        assert b.uo(1) == 0, f"engine {m.e}: IRQ disabled"
+        await m.wr("IRQ_EN", 4)                            # PROG: FLAGS[3:0]
+        await m.wr("FLAGS_SET", 0x02)
+        await ClockCycles(dut.clk, 4)
+        assert b.uo(1) == 1, f"engine {m.e}: PROG IRQ from FLAGS_SET"
+        await m.wr("FLAGS", 0x02)                          # W1C
+        await ClockCycles(dut.clk, 4)
+        assert b.uo(1) == 0, f"engine {m.e}: PROG IRQ cleared"
+        await m.wr("IRQ_EN", 0)
