@@ -2,6 +2,7 @@ name: gds
 
 on:
   push:
+    branches: [main]   # development happens on dev; only main runs CI
   workflow_dispatch:
 
 jobs:

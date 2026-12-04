@@ -1,5 +1,8 @@
 name: test
-on: [push, workflow_dispatch]
+on:
+  push:
+    branches: [main]   # development happens on dev; only main runs CI
+  workflow_dispatch:
 jobs:
   test:
     runs-on: ubuntu-26.04
