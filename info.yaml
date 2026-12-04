@@ -11,13 +11,15 @@ project:
   tiles: "8x4"          # Valid values: 1x1, 1x2, 2x2, 3x2, 4x2, 6x2, 8x2, 3x4, 4x4, 5x4, 6x4 or 8x4
 
   # Your top module name must start with "tt_um_". Make it unique by including your github username:
-  top_module:  "tt_um_example"
+  top_module:  "tt_um_giri2801_mimic"
 
   # List your project's source files here.
   # Source files must be in ./src and you must list each source file separately, one per line.
   # Don't forget to also update `PROJECT_SOURCES` in test/Makefile.
   source_files:
     - "project.v"
+    - "mkMimicTT.v"
+    - "bsv_SizedFIFO.v"
 
 # The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
 # This section is for the datasheet/website. Use descriptive names (e.g., RX, TX, MOSI, SCL, SEG_A, etc.).
@@ -26,21 +28,21 @@ pinout:
   ui[0]: "host SPI SCK"
   ui[1]: "host SPI MOSI"
   ui[2]: "host SPI CS_n"
-  ui[3]: "engine 1 input (2-engine build)"
-  ui[4]: "engine 1 input (2-engine build)"
-  ui[5]: "engine 1 input (2-engine build)"
-  ui[6]: "engine 1 input (2-engine build)"
-  ui[7]: "engine 1 input (2-engine build)"
+  ui[3]: "pad 8 in (engine 1 pin 0, 2-engine build)"
+  ui[4]: "pad 9 in (engine 1 pin 1, 2-engine build)"
+  ui[5]: "pad 10 in (engine 1 pin 2, 2-engine build)"
+  ui[6]: "pad 11 in (engine 1 pin 3, 2-engine build)"
+  ui[7]: "pad 12 in (engine 1 pin 4, 2-engine build)"
 
   # Outputs
   uo[0]: "host SPI MISO"
-  uo[1]: "IRQ to host"
-  uo[2]: "engine 1 output (2-engine build)"
-  uo[3]: "engine 1 output (2-engine build)"
-  uo[4]: "engine 1 output (2-engine build)"
-  uo[5]: "engine 1 output (2-engine build)"
-  uo[6]: "engine 1 output (2-engine build)"
-  uo[7]: "engine 1 output (2-engine build)"
+  uo[1]: "host IRQ"
+  uo[2]: "pad 8 out (engine 1 pin 0, 2-engine build)"
+  uo[3]: "pad 9 out (engine 1 pin 1, 2-engine build)"
+  uo[4]: "pad 10 out (engine 1 pin 2, 2-engine build)"
+  uo[5]: "pad 11 out (engine 1 pin 3, 2-engine build)"
+  uo[6]: "pad 12 out (engine 1 pin 4, 2-engine build)"
+  uo[7]: "pad 13 out (engine 1 pin 5, 2-engine build)"
 
   # Bidirectional pins
   uio[0]: "engine 0 pin 0"
