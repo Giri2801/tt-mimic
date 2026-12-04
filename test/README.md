@@ -1,6 +1,6 @@
 # Testbench of the Mimic chip
 
-cocotb tests of `tt_um_giri2801_mimic` (allperiph `docs/tt_chip.md` section 8): `test.py` (10 tests), `mimic_host.py` (SPI master for the
+cocotb tests of `tt_um_giri2801_mimic` (allperiph `docs/tt_chip.md` section 8): `test.py` (11 tests), `mimic_host.py` (SPI master for the
 host link, register map, program loading, pin-level UART / SPI / I2C device models), `tb.v` (pads with pull-ups and external open-drain
 drivers), `progs/` (Mimic programs: source and assembled image), `sram_models/` (the IHP SRAM behavioural models from the PDK, used with
 `-DFUNCTIONAL` in RTL and gate-level runs).
@@ -17,6 +17,9 @@ drivers), `progs/` (Mimic programs: source and assembled image), `sram_models/` 
 | `test_i2c_master` | I2C master program against a 24C-style memory model (write, repeated-START read, NACK) |
 | `test_engine1_split_pads` | two-engine build: UART TX on both engines at once (engine 1 on uo[2]), engine 1 input on ui[3] |
 | `test_irq` | IRQ pin and STATUS[7] from the TX-level and PROG sources of each engine |
+| `test_link_width` | host link 1 -> 4 bits and back (LINK, frame without SCK edges), aborted LINK write, bursts, program image, streaming, aborts, minimum gaps at clk / 4 |
+
+`MIMIC_LINK_WIDTH=4 make -B` runs every test over the 4-bit link (switched right after reset).
 
 The tests run on cocotb 2.x (CI, `requirements.txt`) and 1.6 (`make MODULE=test` there).
 
