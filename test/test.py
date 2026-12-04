@@ -4,6 +4,7 @@
 SPI host link (register access, bursts, strobes, program load, FIFO streaming, aborted frames, back-to-back frames, SCK speeds),
 then protocols on the pins: UART TX, SPI master against a pin-level slave, I2C master against a pin-level memory, and (two-engine
 build) engine 1 on the split pads."""
+import os
 import random
 
 import cocotb
@@ -18,15 +19,20 @@ I2C_MASTER = dict(prog="i2c_master", pinctrl=5 | (1 << 4) | (5 << 8) | (1 << 12)
                   shiftctrl=0, pin_out=0, pin_oe=0)
 
 
+LINK_WIDTH = int(os.environ.get("MIMIC_LINK_WIDTH", "1"))     # 4: run every test over the 4-bit link (switched right after reset)
+
+
 async def bring_up(dut, period_ns=100.0, phase_ns=7.0):
     b = Board(dut)
     await b.start()
     spi = SpiHost(b, period_ns, phase_ns)
+    if LINK_WIDTH == 4:
+        await spi.set_width(4)
     # build: the two-engine chip answers the shared block's ID2E at 0x100 ("M2E1"), the single-engine one reports it unmapped
     v, _ = await spi.read(0x100)
     two = (v[0] & 0xFFFFFFFF) == 0x4D324531
     await spi.status()                                    # clears the ERR of the probe on the single-engine build
-    dut._log.info(f"build: {'two engines (G8)' if two else 'single engine'}")
+    dut._log.info(f"build: {'two engines (G8)' if two else 'single engine'}, link {spi.width} bit(s)")
     return b, spi, two
 
 
@@ -131,13 +137,14 @@ async def test_aborts_and_back_to_back(dut):
     """Frames cut by CS_n inside the header / a write word / a read word; frames with the minimum gap; reads that stop at a word."""
     b, spi, two = await bring_up(dut)
     m = Mimic(spi)
+    per = 8 // spi.width                                   # SCK edges per byte
     await m.wr("MODE", 0x111)
     # write aborted after 3 data bytes: MODE unchanged, ERR reported
-    await spi.xfer([0x80 | 0x40, REG["MODE"], 0x22, 0x02, 0x00, 0, 0, 0, 0, 0], nbits=8 * 5)
+    await spi.xfer([0x80 | 0x40, REG["MODE"], 0x22, 0x02, 0x00, 0, 0, 0, 0, 0], nbits=per * 5)
     assert await spi.status() & ST_ERR, "ERR after an aborted write"
     assert await m.rd("MODE") == 0x111, "aborted write must not land"
     # header aborted inside a byte
-    await spi.xfer([0x80, REG["MODE"]], nbits=11)
+    await spi.xfer([0x80, REG["MODE"]], nbits=per + (3 if per == 8 else 1))
     assert await spi.status() & ST_ERR
     assert await m.rd("MODE") == 0x111
     # status poll frames are clean
@@ -147,7 +154,7 @@ async def test_aborts_and_back_to_back(dut):
     await m.setup("echo", 0, 3, 0, 0, 0)
     await spi.write(REG["TXFIFO"], [10, 11, 12, 13], inc=False)
     await ClockCycles(dut.clk, 50)
-    await spi.xfer([0x00, REG["RXFIFO"], 0] + [0] * 8, nbits=8 * 3 + 4)
+    await spi.xfer([0x00, REG["RXFIFO"], 0] + [0] * 8, nbits=per * 3 + per // 2)
     assert await spi.status() & ST_ERR, "ERR after a read aborted inside a word"
     w, _ = await spi.read(REG["RXFIFO"], 3, inc=False)
     assert w == [11, 12, 13], f"after the aborted read {w}"
@@ -239,18 +246,22 @@ async def test_i2c_master(dut):
 
 @cocotb.test()
 async def test_engine1_split_pads(dut):
-    """Two-engine build only: UART TX on engine 1 (pad group 1: pin 0 = uo[2]) concurrently with UART TX on engine 0 (uio[0])."""
+    """Two-engine build only: UART TX on engine 1 (pad group 1: pin 0 = uo[2]; over the 4-bit link pin 3 = uo[5]) concurrently with UART TX on
+    engine 0 (uio[0]); an engine-1 input."""
     b, spi, two = await bring_up(dut)
     if not two:
         dut._log.info("single-engine build: nothing to test")
         return
     m0, m1 = Mimic(spi, 0), Mimic(spi, 1)
-    assert int(dut.uo_out.value) >> 2 == 0x3F, "released engine-1 output pads read high"
+    # 1-bit link: engine 1 pin 0 = uo[2] / ui[3]; 4-bit link: ui[3..5] / uo[2..4] carry the link, engine 1 uses pin 3 = uo[5] / ui[6]
+    p1 = 3 if spi.width == 4 else 0
+    assert int(dut.uo_out.value) >> 5 == 0x7, "released engine-1 output pads read high"
     await m0.setup(clkdiv=3, **UART_TX)
-    await m1.setup(clkdiv=1, **UART_TX)                   # 16 clocks per bit
+    u1 = dict(UART_TX, pinctrl=p1 | (1 << 4) | (p1 << 8) | (1 << 12) | (p1 << 20), pin_out=1 << p1, pin_oe=1 << p1)
+    await m1.setup(clkdiv=1, **u1)                        # 16 clocks per bit
     a, z = b"engine0", b"one!"
     rx0 = cocotb.start_soon(uart_rx(dut, lambda: b.pad(0), 32, len(a)))
-    rx1 = cocotb.start_soon(uart_rx(dut, lambda: b.uo(2), 16, len(z)))
+    rx1 = cocotb.start_soon(uart_rx(dut, lambda: b.uo(2 + p1), 16, len(z)))
     for i in range(max(len(a), len(z))):
         if i < len(a):
             await m0.push(a[i])
@@ -258,13 +269,15 @@ async def test_engine1_split_pads(dut):
             await m1.push(z[i])
     assert bytes(await rx0) == a
     assert bytes(await rx1) == z
-    # engine 1 input pad: ui[3] -> pad 8 = engine 1 pin 0
-    b.set_ui(0x08, 0x08)
+    # engine 1 input pad: ui[3 + p1] -> pad 8 + p1 = engine 1 pin p1
+    b.set_ui(0x08 << p1, 0x08 << p1)
     await ClockCycles(dut.clk, 4)
-    assert (await m1.rd("PIN_IN")) & 1 == 1
-    b.set_ui(0x08, 0)
+    assert (await m1.rd("PIN_IN")) >> p1 & 1 == 1
+    b.set_ui(0x08 << p1, 0)
     await ClockCycles(dut.clk, 4)
-    assert (await m1.rd("PIN_IN")) & 1 == 0
+    assert (await m1.rd("PIN_IN")) >> p1 & 1 == 0
+    if spi.width == 4:
+        assert (await m1.rd("PIN_IN")) & 0x7 == 0, "4-bit link: engine 1 pins 0..2 read 0"
 
 
 @cocotb.test()
@@ -289,3 +302,73 @@ async def test_irq(dut):
         await ClockCycles(dut.clk, 4)
         assert b.uo(1) == 0, f"engine {m.e}: PROG IRQ cleared"
         await m.wr("IRQ_EN", 0)
+
+
+@cocotb.test()
+async def test_link_width(dut):
+    """Switchable link: 1 -> 4 bits (LINK at 0x3F8, applied at CS_n rise), width in byte 0 / on MISO while idle / in LINK, register bursts,
+    program image, FIFO streaming, aborts and minimum-gap frames at SCK = clk / 4 in the 4-bit mode, back to 1 bit by LINK = 0 and by a
+    frame without SCK edges, an aborted LINK write."""
+    b, spi, two = await bring_up(dut, period_ns=80.0, phase_ns=9.0)
+    m = Mimic(spi)
+    if spi.width == 4:                                     # MIMIC_LINK_WIDTH=4 run: start from 1 bit here
+        await spi.recover()
+    assert (await spi.xfer([0, 0]))[0] == 0x00, "1-bit link: byte 0 = 0x00"
+    assert b.uo(0) == 0, "1-bit link: MISO low while CS_n is high"
+    assert (await spi.read(SpiHost.LINK))[0] == [0]
+    # an aborted LINK write changes nothing
+    await spi.xfer([0x83, 0xF8, 1, 0, 0, 0, 0, 0, 0, 0], nbits=8 * 6)
+    assert (await spi.xfer([0, 0]))[0] == 0x00, "still 1 bit after an aborted LINK write"
+    await spi.set_width(4)
+    assert (await spi.xfer([0, 0]))[0] == 0xF0, "4-bit link: byte 0 = 0xF0"
+    assert b.uo(0) == 1, "4-bit link: dout[0] high while CS_n is high"
+    assert (await spi.read(SpiHost.LINK))[0] == [1]
+    assert (await m.rd("ID")) & 0xFFFF_FFFF == 0x4D49_4D43
+    # register burst
+    r = random.Random(13)
+    vals = [r.getrandbits(11), r.getrandbits(16)]
+    await spi.write(REG["MODE"], vals)
+    assert (await spi.read(REG["MODE"], 2))[0] == vals
+    await spi.write(REG["CLKDIV"], [0x1234], strobe=0x01)
+    assert await m.rd("CLKDIV") == (vals[1] & 0xFF00) | 0x34
+    # program image + read-back
+    slots = 64 if two else 128
+    image = [r.getrandbits(64) for _ in range(slots)]
+    await spi.write(REG["PROG"], image)
+    back, st = await spi.read(REG["PROG"], slots)
+    assert back == image, "program read-back over the 4-bit link"
+    # FIFO streaming (echo), frames ending at word boundaries
+    await m.setup("echo", 0, 3, 0, 0, 0)
+    nw = 8 if two else 16
+    data = [r.getrandbits(64) for _ in range(nw)]
+    await spi.write(REG["TXFIFO"], data, inc=False)
+    got = []
+    for n in ((3, 5) if two else (3, 5, 8)):
+        got += (await spi.read(REG["RXFIFO"], n, inc=False))[0]
+    assert got == data, "echo over the 4-bit link"
+    assert await m.rd("ERR") == 0
+    # abort inside a write word (2 edges per byte)
+    await m.wr("MODE", 0x111)
+    await spi.xfer([0xC0, REG["MODE"], 0x22, 0x02, 0, 0, 0, 0, 0, 0], nbits=2 * 5 + 1)
+    assert await spi.status() & ST_ERR
+    assert await m.rd("MODE") == 0x111
+    assert (await spi.xfer([0, 0]))[0] == 0xF0, "an aborted frame keeps the width"
+    # minimum gaps, several phases at clk / 4
+    spi.gap_ns = 3 * 20
+    for ph in (3, 9, 13, 19):
+        spi.phase = ph
+        v = r.getrandbits(11)
+        await m.wr("MODE", v)
+        assert await m.rd("MODE") == v
+    assert not await spi.status() & ST_ERR
+    # back to 1 bit by LINK = 0
+    await spi.set_width(1)
+    assert (await spi.xfer([0, 0]))[0] == 0x00
+    assert (await spi.read(SpiHost.LINK))[0] == [0]
+    assert (await m.rd("ID")) & 0xFFFF_FFFF == 0x4D49_4D43
+    # 4 bits again, then the host-side recovery: a frame without SCK edges
+    await spi.set_width(4)
+    assert (await spi.read(SpiHost.LINK))[0] == [1]
+    await spi.recover()
+    assert (await spi.xfer([0, 0]))[0] == 0x00, "recovered to 1 bit"
+    assert (await m.rd("ID")) & 0xFFFF_FFFF == 0x4D49_4D43

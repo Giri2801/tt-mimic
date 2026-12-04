@@ -77,18 +77,24 @@ class Board:
 
 
 class SpiHost:
-    """SPI master, mode 0, MSB first. period_ns >= 4 clk (80 ns at 50 MHz); phase_ns = offset of the first edge from a clock edge."""
+    """SPI master, mode 0, MSB first, 1 or 4 data bits per SCK edge (docs/tt_chip.md 3.4: D0 = ui[1] / uo[0], D1..D3 = ui[3..5] /
+    uo[2..4] in the 4-bit mode). period_ns >= 4 clk (80 ns at 50 MHz); phase_ns = offset of the first edge from a clock edge."""
+
+    LINK = 0x3F8
 
     def __init__(self, board, period_ns=100.0, phase_ns=7.0):
         self.b = board
         self.period = period_ns
         self.phase = phase_ns
         self.gap_ns = 3 * CLK_NS              # CS_n high time between frames
+        self.width = 1                        # the chip's link width as this host believes it
 
     async def xfer(self, tx, nbits=None):
-        """One frame (CS_n low ... high). Returns the MISO bytes. nbits < 8 * len(tx): CS_n rises after that many bits (abort)."""
-        b, h = self.b, self.period / 2
-        nbits = 8 * len(tx) if nbits is None else nbits
+        """One frame (CS_n low ... high). Returns the bytes received. nbits = SCK edges to clock (default all bytes); fewer: CS_n
+        rises after that many edges (abort)."""
+        b, h, w = self.b, self.period / 2, self.width
+        per = 8 // w                          # edges per byte
+        nbits = per * len(tx) if nbits is None else nbits
         await RisingEdge(b.dut.clk)
         await timer(self.phase)
         b.set_ui(0b100, 0)                    # CS_n low
@@ -96,20 +102,41 @@ class SpiHost:
         rx = []
         cur = 0
         for i in range(nbits):
-            bit = (tx[i // 8] >> (7 - i % 8)) & 1
-            b.set_ui(0b010, bit << 1)         # MOSI (SCK is low)
+            if w == 1:
+                b.set_ui(0b010, ((tx[i // 8] >> (7 - i % 8)) & 1) << 1)      # MOSI (SCK is low)
+            else:
+                nib = (tx[i // 2] >> (4 if i % 2 == 0 else 0)) & 0xF            # high nibble first
+                b.set_ui(0b111010, ((nib & 1) << 1) | ((nib >> 1) << 3))
             await timer(h)
-            cur = (cur << 1) | b.uo(0)        # sample MISO at the rising edge
+            if w == 1:
+                cur = (cur << 1) | b.uo(0)                                     # sample at the rising edge
+            else:
+                cur = (cur << 4) | b.uo(0) | (b.uo(2) << 1) | (b.uo(3) << 2) | (b.uo(4) << 3)
             b.set_ui(0b001, 1)                # SCK high
             await timer(h)
             b.set_ui(0b001, 0)                # SCK low
-            if i % 8 == 7:
+            if i % per == per - 1:
                 rx.append(cur)
                 cur = 0
         await timer(h)
-        b.set_ui(0b110, 0b100)                # CS_n high, MOSI low
+        b.set_ui(0b110 if w == 1 else 0b111110, 0b100)                         # CS_n high, data low
         await timer(self.gap_ns)
         return rx
+
+    async def set_width(self, width):
+        """Write LINK (window 0x3F8): the new width applies from the next frame."""
+        await self.write(self.LINK, [1 if width == 4 else 0])
+        self.width = width
+
+    async def recover(self):
+        """A frame without SCK edges: the chip returns to the 1-bit link whatever it was."""
+        b = self.b
+        await RisingEdge(b.dut.clk)
+        b.set_ui(0b100, 0)
+        await timer(4 * CLK_NS)
+        b.set_ui(0b100, 0b100)
+        await timer(self.gap_ns)
+        self.width = 1
 
     # ---- register access (docs/tt_chip.md 3.2)
     async def write(self, addr, words, inc=True, strobe=None):
