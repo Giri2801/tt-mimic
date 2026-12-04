@@ -1,7 +1,7 @@
 # Tiny Tapeout project information
 project:
   title:        "Mimic: programmable protocol emulator"      # Project title
-  author:       "Giri"      # Your name
+  author:       "Giri and Varun"      # Your name
   discord:      ""      # Your discord username, for communication and automatically assigning you a Tapeout role (optional)
   description:  "PIO-style bit engine that emulates UART, SPI, I2C and more, reprogrammable after fabrication"      # One line description of what your project does
   language:     "Verilog" # other examples include SystemVerilog, Amaranth, VHDL, etc
