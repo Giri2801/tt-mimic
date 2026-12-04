@@ -93,6 +93,13 @@
   "//": "The power stripes cross the macros' Metal4 OBS where VDD! and VDDARRAY! columns are split (local y 38.8 .. 45.5): expected overlaps.",
   "ERROR_ON_ILLEGAL_OVERLAPS": false,
 
+  "//": "Power grid: src/pdn_sram.tcl (the template grid; the Metal4 stripes run on through the macros' same-net power columns).",
+  "PDN_CFG": "dir::pdn_sram.tcl",
+  "//": "OpenROAD's grid check reports each POWER stripe crossing the LEF OBS of the VDD! / VDDARRAY! split (local y 39.085 .. 45.205) as a short",
+  "//": "with the macro (both columns are VPWR). The macro GDS has no Metal4 / Via3 / Via4 / Metal5 / TopVia1 / TopMetal1 within 1 um of any stripe",
+  "//": "in that band (checked with KLayout, allperiph docs/tt_chip.md 10.2); pdn_sram.tcl fails the PDN step on any real stripe / column problem.",
+  "ERROR_ON_PDN_VIOLATIONS": false,
+
   "//": "Blackbox the SRAMs in the LVS extraction (the IHP macros are not LVS clean); Magic DRC does not know the SRAM rule exceptions,",
   "//": "the precheck's KLayout deck checks the real GDS.",
   "MAGIC_EXT_ABSTRACT_CELLS": ["RM_IHPSG13_.*"],
