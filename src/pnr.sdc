@@ -2,7 +2,7 @@
 # LibreLane's base.sdc with a 17.5 ns clock and a 0.75 ns design-wide max transition, so the repairs aim past
 # the 20 ns signoff (signoff.sdc): the routed design loses 2..3 ns of setup slack against the global-routing parasitics the resizer sees.
 set mimic_period $::env(CLOCK_PERIOD)
-set ::env(CLOCK_PERIOD) 17.5
+set ::env(CLOCK_PERIOD) 16.5
 set ::env(MAX_TRANSITION_CONSTRAINT) 0.75
 source $::env(FALLBACK_SDC)
 set ::env(CLOCK_PERIOD) $mimic_period
