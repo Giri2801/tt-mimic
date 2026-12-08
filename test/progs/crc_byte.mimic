@@ -1,0 +1,14 @@
+; CRC unit: the same CRC-32 fed as 8 bytes (`out null, 8 crc`). The 8-stage unit (TT_CRC_STAGES = 8) returns the CRC; on the 4-stage unit
+; (TT_CRC_STAGES = 4) a flagged feed wider than 4 bits is ILLEGAL: the engine halts with ERR.ILLEGAL.
+.program crc_byte
+.crc default           ; CRC-32 / Ethernet: the CRC register reset values
+.wrap_target
+    pull
+    crc init
+    set x, 7
+loop:
+    out null, 8 crc
+    jmp x--, loop
+    mov isr, crc
+    push
+.wrap

@@ -4,6 +4,7 @@
 SPI host link (register access, bursts, strobes, program load, FIFO streaming, aborted frames, back-to-back frames, SCK speeds),
 then protocols on the pins: UART TX, SPI master against a pin-level slave, I2C master against a pin-level memory, and (two-engine
 build) engine 1 on the split pads."""
+import binascii
 import os
 import random
 
@@ -374,3 +375,50 @@ async def test_link_width(dut):
     await spi.recover()
     assert (await spi.xfer([0, 0]))[0] == 0x00, "recovered to 1 bit"
     assert (await m.rd("ID")) & 0xFFFF_FFFF == 0x4D49_4D43
+
+
+@cocotb.test()
+async def test_crc_unit(dut):
+    """CRC unit (build option TT_CRC, ID FEATURES bit 0; skipped without it): register reset values; CRC-32 of 64-bit words fed as nibbles
+    (`out null, 4 crc`) on every engine at once, against binascii.crc32; CRC_VALUE. Then byte feeds (`out null, 8 crc`): the 8-stage unit
+    returns the CRC, the 4-stage unit (TT_CRC_STAGES = 4) halts the engine with ERR.ILLEGAL; never a wrong CRC."""
+    b, spi, two = await bring_up(dut)
+    if not (await Mimic(spi).rd("ID")) >> 48 & 1:
+        dut._log.info("built without the CRC unit: nothing to test")
+        return
+    engines = [Mimic(spi, e) for e in ((0, 1) if two else (0,))]
+    rnd = random.Random(0x4C11DB7)
+    crc = lambda w: binascii.crc32(w.to_bytes(8, "little"))
+    pair = lambda c: c << 32 | c                          # mov isr, crc: the 32-bit result in both halves
+    for m in engines:
+        exp = dict(CRC_CFG=0x11F, CRC_POLY=0x04C1_1DB7, CRC_INIT=0xFFFF_FFFF, CRC_XOROUT=0xFFFF_FFFF, CRC_RAW=0xFFFF_FFFF)
+        for r, e in exp.items():
+            assert await m.rd(r) == e, f"engine {m.e}: {r} after reset"
+        await m.setup("crc_nibble", pinctrl=0, shiftctrl=3, pin_out=0, pin_oe=0, clkdiv=0)
+    words = {m.e: [0x3938373635343332, 0, (1 << 64) - 1] + [rnd.getrandbits(64) for _ in range(3)] for m in engines}
+    for i in range(len(words[0])):
+        for m in engines:
+            await m.push(words[m.e][i])
+        for m in engines:
+            w = words[m.e][i]
+            got = await m.pop()
+            assert got == pair(crc(w)), f"engine {m.e}: CRC-32 of {w:#018x} = {got:#x}, expected {pair(crc(w)):#x}"
+    for m in engines:
+        assert await m.rd("CRC_VALUE") == crc(words[m.e][-1])
+        assert await m.rd("ERR") == 0, f"engine {m.e}: ERR after the nibble feeds"
+    # byte feeds
+    m = engines[0]
+    await m.setup("crc_byte", pinctrl=0, shiftctrl=3, pin_out=0, pin_oe=0, clkdiv=0)
+    w = rnd.getrandbits(64)
+    await m.push(w)
+    await ClockCycles(dut.clk, 200)
+    st = await spi.status()
+    if st & 4:                                            # RX_AVAIL: an 8-stage unit
+        got = await m.rd("RXFIFO")
+        assert got == pair(crc(w)), f"byte feeds: {got:#x}, expected {pair(crc(w)):#x}"
+        assert await m.rd("ERR") == 0
+        dut._log.info("CRC unit: 8 stages (byte feeds)")
+    else:                                                 # a 4-stage unit: the first `out null, 8 crc` is ILLEGAL
+        assert await m.rd("ERR") == 0x8, "byte feeds: neither a CRC nor ERR.ILLEGAL"
+        assert not st & 1, "engine 0 halted (EN = 0)"
+        dut._log.info("CRC unit: 4 stages (byte feeds are ILLEGAL)")

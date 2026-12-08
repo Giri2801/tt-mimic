@@ -1,0 +1,14 @@
+; CRC unit (chip build option TT_CRC): CRC-32 / Ethernet (the CRC register reset values) over each 64-bit TX word, fed as 16 nibbles
+; LSB first (`out null, 4 crc`, OUT shifting right), the result word to the RX FIFO. Nibble feeds work on the 4- and 8-stage units.
+.program crc_nibble
+.crc default           ; CRC-32 / Ethernet: the CRC register reset values
+.wrap_target
+    pull                  ; block until a TX word arrives
+    crc init
+    set x, 15
+loop:
+    out null, 4 crc
+    jmp x--, loop
+    mov isr, crc          ; two clocks after the last feed (hazard H1 needs one)
+    push
+.wrap
