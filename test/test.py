@@ -45,8 +45,11 @@ async def test_reset_and_registers(dut):
     assert await spi.status() == 0x00, "STATUS after reset"
     ident = await m.rd("ID")
     assert ident & ~(0xFF << 48) == MIMIC_ID, f"ID {ident:#x}"
-    # FEATURES: bit 2 = two-engine build; bit 0 = CRC unit (build option TT_CRC, either value accepted); PIN_HOST (bit 1) is off
-    assert (ident >> 48) & 0xFE == (4 if two else 0), f"FEATURES {(ident >> 48) & 0xFF:#x}"
+    # FEATURES: bit 2 = two-engine build; bit 0 = CRC unit (build option TT_CRC, either value accepted); bit 3 = the CRC unit is shared
+    # (TT_CRC = shared: two-engine build with the unit only); PIN_HOST (bit 1) is off
+    feat = (ident >> 48) & 0xFF
+    assert feat & 0xF6 == (4 if two else 0), f"FEATURES {feat:#x}"
+    assert not feat & 8 or (two and feat & 1), f"FEATURES {feat:#x}: shared CRC without the unit or on one engine"
     dut._log.info(f"CRC unit: {'yes' if (ident >> 48) & 1 else 'no'}")
     exp = dict(CTRL=0, MODE=0, CLKDIV=0, PINCTRL=0, EXECCTRL=0x07FF_0000, SHIFTCTRL=3, IRQ_EN=0, IRQ_THRESH=0x100, FLAGS=0, ERR=0)
     for r, e in exp.items():
@@ -380,12 +383,17 @@ async def test_link_width(dut):
 @cocotb.test()
 async def test_crc_unit(dut):
     """CRC unit (build option TT_CRC, ID FEATURES bit 0; skipped without it): register reset values; CRC-32 of 64-bit words fed as nibbles
-    (`out null, 4 crc`) on every engine at once, against binascii.crc32; CRC_VALUE. Then byte feeds (`out null, 8 crc`): the 8-stage unit
-    returns the CRC, the 4-stage unit (TT_CRC_STAGES = 4) halts the engine with ERR.ILLEGAL; never a wrong CRC."""
+    (`out null, 4 crc`) against binascii.crc32; CRC_VALUE. A unit per engine: every engine at once, then byte feeds (`out null, 8 crc`):
+    the 8-stage unit returns the CRC, the 4-stage unit (TT_CRC_STAGES = 4) halts the engine with ERR.ILLEGAL; never a wrong CRC.
+    One shared unit (TT_CRC = shared, FEATURES bit 3): CRC_OWNER (0x148) resets to 0; for each owner in turn the owner computes CRCs, both
+    engine windows show the same CRC_VALUE, the other engine's first CRC instruction is ILLEGAL and its RESTART leaves the unit alone, and
+    byte feeds work (8 stages)."""
     b, spi, two = await bring_up(dut)
-    if not (await Mimic(spi).rd("ID")) >> 48 & 1:
+    idv = await Mimic(spi).rd("ID")
+    if not idv >> 48 & 1:
         dut._log.info("built without the CRC unit: nothing to test")
         return
+    shared = bool(idv >> 51 & 1)
     engines = [Mimic(spi, e) for e in ((0, 1) if two else (0,))]
     rnd = random.Random(0x4C11DB7)
     crc = lambda w: binascii.crc32(w.to_bytes(8, "little"))
@@ -394,7 +402,47 @@ async def test_crc_unit(dut):
         exp = dict(CRC_CFG=0x11F, CRC_POLY=0x04C1_1DB7, CRC_INIT=0xFFFF_FFFF, CRC_XOROUT=0xFFFF_FFFF, CRC_RAW=0xFFFF_FFFF)
         for r, e in exp.items():
             assert await m.rd(r) == e, f"engine {m.e}: {r} after reset"
-        await m.setup("crc_nibble", pinctrl=0, shiftctrl=3, pin_out=0, pin_oe=0, clkdiv=0)
+    setup = dict(pinctrl=0, shiftctrl=3, pin_out=0, pin_oe=0, clkdiv=0)
+    if shared:
+        assert two, "FEATURES says the CRC is shared on a single-engine build"
+        for m in engines:
+            assert (await m.rd("ID")) >> 51 & 1, f"engine {m.e}: FEATURES bit 3 (shared CRC)"
+        assert (await spi.read(0x148))[0][0] == 0, "CRC_OWNER after reset"
+        for owner in (0, 1):
+            m, other = engines[owner], engines[1 - owner]
+            await other.wr("CTRL", 0xC)                   # stop the old owner before moving the unit
+            await spi.write(0x148, [owner])
+            assert (await spi.read(0x148))[0][0] == owner, "CRC_OWNER read-back"
+            await m.setup("crc_nibble", **setup)
+            ws = [0x3938373635343332, 0, (1 << 64) - 1] + [rnd.getrandbits(64) for _ in range(3)]
+            for w in ws:
+                await m.push(w)
+                got = await m.pop()
+                assert got == pair(crc(w)), f"owner {owner}: CRC-32 of {w:#018x} = {got:#x}, expected {pair(crc(w)):#x}"
+            for v in engines:                             # one unit, seen through both engine windows
+                assert await v.rd("CRC_VALUE") == crc(ws[-1]), f"owner {owner}: CRC_VALUE through engine {v.e}'s window"
+            assert await m.rd("ERR") == 0, f"owner {owner}: ERR after the nibble feeds"
+            # the other engine: RESTART does not touch the unit, its first CRC instruction (`crc init`) is ILLEGAL
+            await other.setup("crc_nibble", **setup)
+            assert await m.rd("CRC_VALUE") == crc(ws[-1]), f"owner {owner}: the other engine's RESTART changed the CRC"
+            await other.push(rnd.getrandbits(64))
+            await ClockCycles(dut.clk, 100)
+            assert await other.rd("ERR") == 0x8, f"owner {owner}: engine {other.e}'s CRC instruction is not ILLEGAL"
+            assert not (await spi.status()) & (1 << 3 * other.e), f"owner {owner}: engine {other.e} still enabled after ILLEGAL"
+            assert await m.rd("CRC_VALUE") == crc(ws[-1]), f"owner {owner}: the other engine's CRC instruction changed the CRC"
+            # byte feeds (8 stages)
+            await m.setup("crc_byte", **setup)
+            w = rnd.getrandbits(64)
+            await m.push(w)
+            got = await m.pop()
+            assert got == pair(crc(w)), f"owner {owner}: byte feeds: {got:#x}, expected {pair(crc(w)):#x}"
+            assert await m.rd("ERR") == 0
+        await engines[1].wr("CTRL", 0xC)
+        await spi.write(0x148, [0])
+        dut._log.info("CRC unit: one shared unit, CRC_OWNER works both ways, 8 stages")
+        return
+    for m in engines:
+        await m.setup("crc_nibble", **setup)
     words = {m.e: [0x3938373635343332, 0, (1 << 64) - 1] + [rnd.getrandbits(64) for _ in range(3)] for m in engines}
     for i in range(len(words[0])):
         for m in engines:
@@ -408,7 +456,7 @@ async def test_crc_unit(dut):
         assert await m.rd("ERR") == 0, f"engine {m.e}: ERR after the nibble feeds"
     # byte feeds
     m = engines[0]
-    await m.setup("crc_byte", pinctrl=0, shiftctrl=3, pin_out=0, pin_oe=0, clkdiv=0)
+    await m.setup("crc_byte", **setup)
     w = rnd.getrandbits(64)
     await m.push(w)
     await ClockCycles(dut.clk, 200)
