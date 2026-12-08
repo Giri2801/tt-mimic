@@ -387,22 +387,37 @@ async def test_crc_unit(dut):
     the 8-stage unit returns the CRC, the 4-stage unit (TT_CRC_STAGES = 4) halts the engine with ERR.ILLEGAL; never a wrong CRC.
     One shared unit (TT_CRC = shared, FEATURES bit 3): CRC_OWNER (0x148) resets to 0; for each owner in turn the owner computes CRCs, both
     engine windows show the same CRC_VALUE, the other engine's first CRC instruction is ILLEGAL and its RESTART leaves the unit alone, and
-    byte feeds work (8 stages)."""
+    byte feeds work (8 stages). A unit in one engine only (TT_CRC = e0 / e1): the CRC tests run on that engine; the other engine's CRC
+    registers are unmapped and its first CRC instruction is ILLEGAL."""
     b, spi, two = await bring_up(dut)
-    idv = await Mimic(spi).rd("ID")
-    if not idv >> 48 & 1:
+    engines = [Mimic(spi, e) for e in ((0, 1) if two else (0,))]
+    ids = {m.e: await m.rd("ID") for m in engines}
+    crc_eng = [m for m in engines if ids[m.e] >> 48 & 1]
+    if not crc_eng:
         dut._log.info("built without the CRC unit: nothing to test")
         return
-    shared = bool(idv >> 51 & 1)
-    engines = [Mimic(spi, e) for e in ((0, 1) if two else (0,))]
+    shared = bool(ids[crc_eng[0].e] >> 51 & 1)
     rnd = random.Random(0x4C11DB7)
     crc = lambda w: binascii.crc32(w.to_bytes(8, "little"))
     pair = lambda c: c << 32 | c                          # mov isr, crc: the 32-bit result in both halves
-    for m in engines:
+    for m in crc_eng:
         exp = dict(CRC_CFG=0x11F, CRC_POLY=0x04C1_1DB7, CRC_INIT=0xFFFF_FFFF, CRC_XOROUT=0xFFFF_FFFF, CRC_RAW=0xFFFF_FFFF)
         for r, e in exp.items():
             assert await m.rd(r) == e, f"engine {m.e}: {r} after reset"
     setup = dict(pinctrl=0, shiftctrl=3, pin_out=0, pin_oe=0, clkdiv=0)
+    for m in engines:
+        if m in crc_eng:
+            continue
+        assert await m.rd("CRC_CFG") == 0
+        assert await spi.status() & ST_ERR, f"engine {m.e} has no CRC unit: CRC_CFG must be unmapped"
+        assert not await spi.status() & ST_ERR
+        await m.setup("crc_nibble", **setup)
+        await m.push(rnd.getrandbits(64))
+        await ClockCycles(dut.clk, 100)
+        assert await m.rd("ERR") == 0x8, f"engine {m.e} has no CRC unit: `crc init` must be ILLEGAL"
+        assert not (await spi.status()) & (1 << 3 * m.e), f"engine {m.e} still enabled after ILLEGAL"
+        await m.wr("CTRL", 0xC)
+        dut._log.info(f"engine {m.e}: no CRC unit (registers unmapped, CRC instructions ILLEGAL)")
     if shared:
         assert two, "FEATURES says the CRC is shared on a single-engine build"
         for m in engines:
@@ -441,32 +456,32 @@ async def test_crc_unit(dut):
         await spi.write(0x148, [0])
         dut._log.info("CRC unit: one shared unit, CRC_OWNER works both ways, 8 stages")
         return
-    for m in engines:
+    for m in crc_eng:
         await m.setup("crc_nibble", **setup)
-    words = {m.e: [0x3938373635343332, 0, (1 << 64) - 1] + [rnd.getrandbits(64) for _ in range(3)] for m in engines}
-    for i in range(len(words[0])):
-        for m in engines:
+    words = {m.e: [0x3938373635343332, 0, (1 << 64) - 1] + [rnd.getrandbits(64) for _ in range(3)] for m in crc_eng}
+    for i in range(6):
+        for m in crc_eng:
             await m.push(words[m.e][i])
-        for m in engines:
+        for m in crc_eng:
             w = words[m.e][i]
             got = await m.pop()
             assert got == pair(crc(w)), f"engine {m.e}: CRC-32 of {w:#018x} = {got:#x}, expected {pair(crc(w)):#x}"
-    for m in engines:
+    for m in crc_eng:
         assert await m.rd("CRC_VALUE") == crc(words[m.e][-1])
         assert await m.rd("ERR") == 0, f"engine {m.e}: ERR after the nibble feeds"
     # byte feeds
-    m = engines[0]
+    m = crc_eng[0]
     await m.setup("crc_byte", **setup)
     w = rnd.getrandbits(64)
     await m.push(w)
     await ClockCycles(dut.clk, 200)
     st = await spi.status()
-    if st & 4:                                            # RX_AVAIL: an 8-stage unit
+    if st & (4 << 3 * m.e):                               # RX_AVAIL: an 8-stage unit
         got = await m.rd("RXFIFO")
         assert got == pair(crc(w)), f"byte feeds: {got:#x}, expected {pair(crc(w)):#x}"
         assert await m.rd("ERR") == 0
         dut._log.info("CRC unit: 8 stages (byte feeds)")
     else:                                                 # a 4-stage unit: the first `out null, 8 crc` is ILLEGAL
         assert await m.rd("ERR") == 0x8, "byte feeds: neither a CRC nor ERR.ILLEGAL"
-        assert not st & 1, "engine 0 halted (EN = 0)"
+        assert not st & (1 << 3 * m.e), f"engine {m.e} halted (EN = 0)"
         dut._log.info("CRC unit: 4 stages (byte feeds are ILLEGAL)")
