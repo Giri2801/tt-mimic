@@ -1,5 +1,5 @@
 // bsc Verilog library cell RegFile (from the bsc distribution, BSD-3-Clause)
-// Exported by allperiph/tools/export_tt.sh (allperiph defb744); do not edit: regenerate from the BSV sources.
+// Exported by allperiph/tools/export_tt.sh (allperiph 5e468d8); do not edit: regenerate from the BSV sources.
 `ifndef BSV_NO_INITIAL_BLOCKS
 `define BSV_NO_INITIAL_BLOCKS
 `endif
