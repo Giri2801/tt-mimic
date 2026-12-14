@@ -18,6 +18,9 @@ jobs:
         uses: TinyTapeout/tt-gds-action@ttihp27a
         with:
           pdk: ihp-sg13cmos5l # or ihp-sg13g2
+          # Pinned to the LibreLane the design is hardened and verified with locally (the action's default moved to 3.1.0rc1
+          # on 2026-12-08; with it the two-engine build exceeded GitHub's 6-hour job limit twice). Same IHP PDK (e73adb40).
+          librelane-version: 3.1.0.dev8
 
   precheck:
     needs: gds
